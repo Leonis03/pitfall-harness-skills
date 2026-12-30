@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# /// script
+# dependencies = ["pymupdf"]
+# ///
 """
 High-Resolution Formula & Visual Crop Extractor for PDF Documents.
 

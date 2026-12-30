@@ -58,7 +58,7 @@ To find the currently active account, list `xwechat_files\` and sort by `LastWri
    ```powershell
    cd <wcdb-key-tool-dir>
    # add one --with <package> per dependency the tool's README lists
-   uv run --python 3.12 python wcdb_key_tool_windows.py extract `
+   uv run python wcdb_key_tool_windows.py extract `
      --db-dir "<BaseDir>\xwechat_files\<wxid_xxx>\db_storage" `
      --output "keys_<wxid_xxx>.json" `
      --decrypt

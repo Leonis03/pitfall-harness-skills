@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# /// script
+# dependencies = ["pymupdf"]
+# ///
 """
 Automated High-Fidelity Formula Image Extractor for AI Visual Grounding & LaTeX Correction.
 Pipeline:
@@ -82,7 +85,7 @@ def extract_formula_images(pdf_path, out_dir="formula_images", dpi_scale=3.0, cr
                     cropped_equations += 1
                     print(f"      -> Cropped Eq ({tag}) on Page {page_idx+1:02d} -> {crop_png}")
 
-    print(f"\n[✓] Done! Saved {rendered_pages} full formula pages and {cropped_equations} equation crops in '{out_dir}/'.")
+    print(f"\n[OK] Done! Saved {rendered_pages} full formula pages and {cropped_equations} equation crops in '{out_dir}/'.")
 
 def main():
     parser = argparse.ArgumentParser(description="Extract high-res formula images and equation crops from DOCX/PDF for AI LaTeX correction.")

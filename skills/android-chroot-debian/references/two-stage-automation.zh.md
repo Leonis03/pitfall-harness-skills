@@ -31,7 +31,7 @@
     ├── 2. 安装基础工具库 (ca-certificates, git, jq, locales, tzdata 等)
     ├── 3. 配置 UTF-8 语言环境与 Asia/Shanghai 时区
     ├── 4. 通过 npmmirror 部署 Node.js LTS、npm 与 pnpm
-    ├── 5. 通过清华 PyPI 源部署 uv 与 Python 3.12
+    ├── 5. 通过清华 PyPI 源部署 uv 与 Python 3.13
     ├── 6. 向 Shell 环境文件写入 Agent 规范 (PYTHONUNBUFFERED=1, UTF-8)
     └── 7. 执行容器诊断自检 (/root/verify-chroot-env.sh)
 ```
@@ -91,11 +91,11 @@
    - 从 npmmirror 下载 `node-${NODE_VER}-linux-arm64.tar.xz` 并解压至 `/usr/local`。
    - 执行 `npm config set registry https://registry.npmmirror.com --global`。
    - 通过 npm 全局安装 `pnpm` 并同步配置 npmmirror 注册表。
-4. **通过清华源部署 uv 与 Python 3.12**：
+4. **通过清华源部署 uv 与 Python 3.13**：
    - 安装 Astral `uv` 至 `/root/.local/bin/uv`。
-   - 生成 `/root/.config/uv/uv.toml` 并配置清华 PyPI 索引。
-   - 固定 `echo "3.12" > /root/.config/uv/.python-version`。
-   - 调用 `uv python install 3.12` 预装 Python 3.12。
+   - 生成 `/root/.config/uv/uv.toml`，配置清华 PyPI 索引和 `python-preference = "only-managed"`（Debian 13 自带的 `python3` 也是 3.13，不加这项 uv 会用它）。
+   - 调用 `uv python install --no-bin 3.13` 预装 Python 3.13（`--no-bin`：不在 `~/.local/bin` 建 `python3.13` 链接，免得盖住系统同名命令）。
+   - 用 `uv python pin --global 3.13`（写入 `/root/.config/uv/.python-version`）设为默认，命令一律写不带版本的 `uv run ...`。
 5. **注入 Agent 环境规范**：
    向 `/root/.bashrc` 和 `/root/.profile` 注入 `PYTHONUNBUFFERED=1` 与 `/root/.local/bin` PATH，确保 Agent 执行命令时无缓冲实时捕获输出。
 6. **自动化自检**：

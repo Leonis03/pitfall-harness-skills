@@ -35,18 +35,18 @@ arguments: [video_file]
 
 ```mermaid
 flowchart TD
-    Video["输入视频 (.mp4 / .mov / .mkv)"] --> ReadTool["调用 read_file(Path) 读取视频流"]
-    ReadTool --> Split["多模态流分流解析"]
+    Video["输入视频 (.mp4 / .mov / .mkv)"] --> ReadTool["调用 read_file(Path) 读取原生音视频分片 (part_0, part_1, ...)"]
+    ReadTool --> Split["模型原生多模态解析 (直接听音 + 看画)"]
     
-    Split --> AudioTrack["音频轨: 语音转录流"]
-    AudioTrack --> CleanTS["清洗时间戳 (^\\d{2}:\\d{2}\\s*)"]
-    CleanTS --> FixHomophones["结合视觉文档校正同音词/数学符号"]
+    Split --> AudioTrack["音频口播流: 逐段原生听写"]
+    AudioTrack --> CleanTS["按 part_N 顺序原话直录，直出无时间戳自然段 (严禁概括)"]
+    CleanTS --> FixHomophones["音画同步: 对照画面核准术语/人名/公式 ($/$$)"]
     FixHomophones --> OutputTranscript["写入 <video_name>.md (逐字稿)"]
     
-    Split --> VisualTrack["视觉轨: 屏幕/幻灯片/文档"]
-    VisualTrack --> OCRDoc["多帧文档结构提取与去重拼接"]
-    OCRDoc --> LaTeXFormulas["视觉公式 -> 标准 LaTeX ($/$$)"]
-    OCRDoc --> CodeTables["表格转 GFM、代码转语法高亮块"]
+    Split --> VisualTrack["视觉画面流: 屏幕/PPT/板书/代码"]
+    VisualTrack --> OCRDoc["按页面与章节结构提取并去重拼接"]
+    OCRDoc --> LaTeXFormulas["视觉公式/板书 -> 标准 LaTeX ($/$$)"]
+    OCRDoc --> CodeTables["表格转 GFM、代码转语法高亮块、流程图转 Mermaid"]
     LaTeXFormulas --> OutputDocs["写入 <video_name>_docs.md (文档)"]
 ```
 
@@ -55,20 +55,22 @@ flowchart TD
 
 > 工具名按 agy 1.5.10 实测：本机 agy 会话记录里读文件全部是 `read_file`（203 次），`view_file` 为 0 次；
 > 但同一个二进制的内置提示词里仍大量出现 `view_file`。若当前 harness 只提供 `view_file`，用法相同，换名即可。
-- `read_file` 原生支持多模态视频文件解析（参数 `Path`），直接返回关键视觉帧（屏幕截图及 OCR 内容）与带时间戳的语音识别结果。
-- 若返回内容发生截断（`truncated_fields` 提示），使用 `ByteOffset` 分批读完后续内容。
-- **严禁引入第三方 ASR 依赖**：严禁在本地调用或安装 Whisper、faster-whisper、Torch 等，必须完全通过 `read_file` 的系统内置多模态能力获取逐字语音转录。
+- `read_file` 原生支持多模态视频文件解析（参数 `Path`），返回 `Showing binary file of type video/mp4` 及按时间分段（每 5 分钟一段，标记如 `part_0` 起于 `00:00`、`part_1` 起于 `05:00`、`part_2` 起于 `10:00`……）的**原生音视频流片段**。
+- **格式变化**：`read_file` **不再**预先返回关键帧截图/OCR 文本或带时间戳的 ASR 纯文本；音频听写与画面读取完全由模型自身的多模态能力在读取 `part_N` 时直接完成。
+- **时长校验**：建议先用 `ffprobe` 确认总时长，核对最后一个 `part_N` 已覆盖到片尾，避免后段内容遗漏。
+- **严禁引入第三方 ASR 依赖**：严禁在本地调用或安装 Whisper、faster-whisper、Torch 等，必须完全通过 `read_file` 的系统内置多模态能力获取音频与画面。
 
 ### 2.2 步骤二：提取并处理“作者逐字稿” (`<video_name>.md`)
-1. **时间戳剥离**：
-   - 默认剥离行首的播放时间戳（如 `00:00 `、`01:23 `、`[02:45]`）。
-   - 保留作者原有的口语表述、语气词、停顿节奏与强调内容。
-2. **LaTeX 公式与数学符号格式化**：
+由于逐字稿现在由模型直接听原生音频生成（而非清洗现成 ASR 文本），重点规范如下：
+1. **逐段原话直录（防偷懒/防漏段）**：
+   - 严格按 `part_0`、`part_1`、…… 的时间顺序逐段听写讲师原话，**禁止在后半段改用总结、概括或跳过习题/结尾片段**。
+   - **默认不输出时间戳**，直接按讲演逻辑和停顿自然分段，无需先生成带 `00:00` 的行再去剥离。
+2. **口语还原**：
+   - 保留作者原有的口语表述、设问、举例、衔接语气词与强调内容，不篡改原意。
+3. **LaTeX 公式与数学符号格式化**：
    - **逐字稿中的所有数学变量、向量、坐标、角度、公式均须使用标准 LaTeX 语法，并用 `$`（行内）或 `$$`（独立块）包裹**（如 $x$ 轴、$\alpha_i$、$\delta = 1^\circ$、$S_i$、$D/2$、$\boldsymbol{u}_{i,-}$、$\Omega = \bigcap \Omega_i$）。
-3. **多模态同音校对**：
-   - 利用视频画面的专业词汇矫正语音识别易错词（例如语音听成“西格玛星”或“四合玛星”，结合屏幕文档准确核对为 `\sigma^*`；语音中的“S2”校对为检测点代号 $S_2$）。
-4. **断句与行处理**：
-   - 可保留单句换行，亦可按段落自然连接（消除字幕分片造成的半句话断行）。
+4. **音画同步核对（原位纠偏）**：
+   - 边听音频边对照同一时间段画面中的 PPT、板书或代码，直接写出准确的英文术语、人名年份、缩写、函数与数学符号（例如从画面直接确认 `Kearns and Valiant (1989)`、`CART`、`GBDT`、`XGBoost`、`\sigma^*`、$S_2$ 等，避免仅靠听音产生同音误写）。
 
 ### 2.3 步骤三：提取并重构“视频内文档” (`<video_name>_docs.md`)
 1. **文档大纲层级**：
@@ -84,21 +86,23 @@ flowchart TD
 
 ---
 
-## 3. 辅助清洗脚本 (`clean_transcript.py`)
+## 3. 可选后处理脚本 (`clean_transcript.py`)
 
-在技能目录的 `scripts/` 中提供了快速清洗与排版逐字稿的 Python 实用脚本。根据全局规范，始终前置 `PYTHONUNBUFFERED=1`（避免非 TTY 环境块缓冲导致输出延迟或空日志）并指定 `--python 3.12 python`：
+> **适用范围说明**：由于新版 `read_file` 已直接提供原生音频流并由模型直出无时间戳自然段落，**常规 `/video-to-md` 流程不再需要运行此脚本**。仅当需要清洗外部现成的带时间戳文本（如 `.srt` 导出字幕、第三方 ASR 草稿）时，才使用 `scripts/clean_transcript.py`。
+
+该脚本为纯标准库 Python 脚本；运行命令前置 `PYTHONUNBUFFERED=1`（或 `python3 -u`），避免非 TTY 环境块缓冲：
 
 > **路径**：下面的命令统一写 `~/.agents/skills/video-to-md/`。装在别处也能用，换成实际位置即可：`~/.claude/skills/video-to-md/`、`~/.gemini/config/skills/video-to-md/`，或相对本 SKILL.md 的路径，三处有一处存在就行。
 
 ```bash
 # 1. 快速去除时间戳，保持原本单行结构（就地修改）
-PYTHONUNBUFFERED=1 uv run --python 3.12 python $HOME/.agents/skills/video-to-md/scripts/clean_transcript.py -i input_transcript.md
+PYTHONUNBUFFERED=1 python3 -u $HOME/.agents/skills/video-to-md/scripts/clean_transcript.py -i input_transcript.md
 
 # 2. 去除时间戳并根据句末标点自动合并为自然段落
-PYTHONUNBUFFERED=1 uv run --python 3.12 python $HOME/.agents/skills/video-to-md/scripts/clean_transcript.py -i -p input_transcript.md
+PYTHONUNBUFFERED=1 python3 -u $HOME/.agents/skills/video-to-md/scripts/clean_transcript.py -i -p input_transcript.md
 
 # 3. 指定输出到新文件
-PYTHONUNBUFFERED=1 uv run --python 3.12 python $HOME/.agents/skills/video-to-md/scripts/clean_transcript.py input_transcript.md -o cleaned_transcript.md
+PYTHONUNBUFFERED=1 python3 -u $HOME/.agents/skills/video-to-md/scripts/clean_transcript.py input_transcript.md -o cleaned_transcript.md
 ```
 
 ---
@@ -117,8 +121,8 @@ PYTHONUNBUFFERED=1 uv run --python 3.12 python $HOME/.agents/skills/video-to-md/
 ## 5. 常见坑点与注意事项 (Pitfalls & Best Practices)
 
 1. **`uv run` 执行 Python 单行命令参数语法错误**：
-   - ❌ **错误**：`uv run --python 3.12 -c "import ..."`（`uv` 会将 `-c` 误认为 `uv run` 自己的参数并报错 `unexpected argument '-c'`）。
-   - ✅ **正确**：必须在选项后显式指定解释器 `python`：`PYTHONUNBUFFERED=1 uv run --python 3.12 python -c "import ..."`。
+   - ❌ **错误**：`uv run -c "import ..."`（`uv` 会将 `-c` 误认为 `uv run` 自己的参数并报错 `unexpected argument '-c'`）。
+   - ✅ **正确**：必须在选项后显式指定解释器 `python`：`PYTHONUNBUFFERED=1 uv run python -c "import ..."`；不用 uv 时直接 `python3 -u -c "import ..."`。
 
 2. **第三方 Python OCR 包（如 `pytesseract`）缺少系统 C++ 二进制依赖**：
    - ❌ **错误**：尝试使用 `uv run --with pytesseract` 执行 OCR 识别，抛出 `FileNotFoundError: [Errno 2] No such file or directory: 'tesseract'`。
@@ -128,7 +132,7 @@ PYTHONUNBUFFERED=1 uv run --python 3.12 python $HOME/.agents/skills/video-to-md/
 3. **明令禁止使用任何语音识别库（严禁 Whisper / faster-whisper / Torch 等）**：
    - 🚫 **绝对禁止**：严禁执行诸如 `uv run --with openai-whisper`、`uv run --with faster-whisper`、`--with torch` 或任何本地加载语音转录模型的尝试。
    - 💡 **严重后果**：Whisper 深度绑定 PyTorch 与全套 NVIDIA CUDA 13 底层二进制库（如 `nvidia-cublas`, `nvidia-cudnn`, `triton` 等）。执行此类命令会强行触发数 GB 的庞大轮子包下载，严重塞爆磁盘、耗尽网络带宽并污染全局缓存。
-   - ✅ **唯一合法方案**：视频的音频转录流**完全依托系统内置工具 `read_file(Path)` 在多模态层直接提供**，原生输出带时间戳的精准语音识别结果，无需且严禁在本地拉取任何 ASR 模型运行。
+   - ✅ **唯一合法方案**：视频的音视频内容**完全依托系统内置工具 `read_file(Path)` 以原生多模态分片（`part_0`, `part_1`, ...）直接提供**，由模型本身同时听音看画完成直录与文档还原，无需且严禁在本地拉取任何 ASR 模型运行。
 
 4. **Subagent 选型：用 `self`**：
    - ✅ **正确**：派发要生成文件的子代理时使用 `TypeName: "self"`（继承主 Agent 的写文件与编辑工具），配合 `Workspace: "inherit"` 直接将结果落盘至项目目录。本机 agy 会话记录里成功的派发都是这组参数。
@@ -138,6 +142,10 @@ PYTHONUNBUFFERED=1 uv run --python 3.12 python $HOME/.agents/skills/video-to-md/
    - ❌ **错误**：分发子代理后，在主会话中运行 `sleep` 循环或不断调用 `manage_subagents` 轮询状态。
    - 💡 **原理**：子代理完成时会主动发消息唤醒主 Agent，轮询只是白白消耗主会话的轮次与 Token。
    - ✅ **正确**：主 Agent 分发完所有子代理后应**立即停止调用工具让出当前轮次**。当子代理完成并发送高优先级消息时，系统的 **Reactive Wakeup（响应式唤醒）** 机制会自动恢复主 Agent 执行。
+
+6. **长视频原生听写的后半段压缩/跳段陷阱**：
+   - ❌ **错误**：读取 15 分钟以上的多分片视频后，前 5 分钟写得极细，到 `part_2`/`part_3` 开始变成概括总结或漏掉练习讲解。
+   - ✅ **正确**：按 `part_0` → `part_1` → ... 逐段听写完整并核对 `ffprobe` 总时长；落盘后检查 `<video_name>.md` 末尾是否覆盖至片尾结束语。超过 30 分钟的长视频若担心单次输出过长截断，可先写入前半段再追加写入后半段。
 
 ---
 
@@ -157,8 +165,8 @@ sequenceDiagram
 
     User->>Coord: 批量转录视频 (P14.mp4, P15.mp4)
     Note over Coord: 拆解任务，并行派发子代理
-    Coord->>Sub1: invoke_subagent(TypeName="self", Model="flash", Target="P14.mp4")
-    Coord->>Sub2: invoke_subagent(TypeName="self", Model="flash", Target="P15.mp4")
+    Coord->>Sub1: invoke_subagent(TypeName="self", Model="inherit", Target="P14.mp4")
+    Coord->>Sub2: invoke_subagent(TypeName="self", Model="inherit", Target="P15.mp4")
     Coord-->>User: 告知已启动并行处理，主会话进入休眠 (让出轮次)
 
     par 并发执行与落盘
@@ -183,7 +191,7 @@ sequenceDiagram
 | 参数 | 推荐值 | 规范说明 |
 | :--- | :--- | :--- |
 | `TypeName` | `"self"` | **必须**。继承主 Agent 的完整工具集（含 `write_file`、`edit_file`），具备文件创建与编辑权限。 |
-| `Model` | `"flash"` | **推荐**。遵循全局子代理模型分发规则，使用轻量快速模型执行长多模态流解析与写入，兼顾速度与成本。 |
+| `Model` | `"inherit"` | **推荐**。继承当前主会话模型执行长多模态流解析与写入；用户明确指定其他模型时再按指定值覆盖。 |
 | `Workspace` | `"inherit"` | **必须**。继承当前工作区路径，使子代理直接在目标视频所在目录生成同名 Markdown 文件。 |
 | `Role` | `Video Transcriber <Name>` | 描述子代理角色，如 `Video Transcriber P14`。 |
 
@@ -197,7 +205,7 @@ sequenceDiagram
 必须严格遵循以下规范：
 1. 【红线禁令】严禁安装或调用任何本地语音识别工具（禁止 whisper、torch、faster-whisper 等），直接使用系统内置多模态工具 read_file 读取视频流。
 2. 【标准交付物】在目标视频同目录下生成两份 Markdown 文件：
-   - 文件一：<video_name>.md（作者逐字稿）：剥离行首时间戳，合并自然段落，规范包裹行内代码与数学公式。
+   - 文件一：<video_name>.md（作者逐字稿）：按 read_file 返回的 part_0, part_1, ... 原生音视频分片顺序逐段忠实听写原话，直出无时间戳自然段落（严禁在后半段概括或漏段），边听边对照画面写准术语与 $...$ 数学公式。
    - 文件二：<video_name>_docs.md（视频内文档）：提炼大纲结构，完整还原 LaTeX 公式、GFM 数据表、语法高亮代码块及 Mermaid 流程图。
 3. 【完成反馈】落盘后验证文件完整性，并通过消息向主 Agent 汇报处理结果与生成文件路径。
 ```

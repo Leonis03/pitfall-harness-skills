@@ -23,11 +23,21 @@ Measured on this machine, one `bx web --count 10` call:
 That is a 120x spread. **A `bx` call without a jq filter is a bug.** Always pair
 `--count N` with a jq projection. Copy-paste recipes are in the next section.
 
-## Output paths differ per command -- getting this wrong fails silently
+## Output paths differ per command -- a wrong one fails, or prints null
 
 `news`/`images`/`videos`/`places` put results at the **top level**, not under a
-named key. Using `.web.results[]` on `news` returns zero rows with exit code 0
-and no error.
+named key. Measured on jq 1.7 and 1.8.2, a wrong path is not always silent:
+
+| Mistake | Example | Exit | Output |
+|---|---|:---:|---|
+| Iterating a missing key | `.web.results[]` on `news`, `.results[]` on `web` | **5** | `jq: error: Cannot iterate over null` |
+| Non-iterating access to a missing key | `.results.url` on `web` | 0 | `null` -- **silent** |
+| Misspelled field after the iteration | `.web.results[].urll` | 0 | one `null` per row -- **silent** |
+| `[]?` on a missing key | `.results[]?` on `web` | 0 | nothing -- **silent** |
+
+In a pipe the exit status is jq's, and jq's 5 is the same number as `bx`'s
+server/network error -- read stderr (`jq: error` versus a `bx` error) before
+retrying. Treat a printed `null` as a failed lookup.
 
 | Command | jq recipe |
 |---|---|
@@ -179,12 +189,12 @@ bx answers "Compare PostgreSQL and MySQL for high write throughput" \
 
 | Code | Meaning | Action |
 |---|---|---|
-| 0 | Success | Process the JSON (check the row count -- a wrong jq path yields 0 rows at exit 0) |
+| 0 | Success | Process the JSON (a printed `null` still means a wrong jq path -- see the table above) |
 | 1 | Client error (4xx) | Fix query/params, or the plan lacks that endpoint |
 | 2 | Usage error (bad flag) | Fix arguments; check for mutually exclusive flags |
 | 3 | Auth (401/403) | `bx config show-key` |
 | 4 | Rate limited (429) | Retry with backoff |
-| 5 | Server/network | Check proxy at 127.0.0.1:<proxy-port>, retry with backoff |
+| 5 | Server/network | Check proxy at 127.0.0.1:<proxy-port>, retry with backoff. Behind `\| jq`, a 5 with `jq: error` on stderr is a wrong jq path instead |
 
 A Chinese reference translation of an older revision lives at `references/zh.md`.
 It is not loaded by any harness and may lag this file; this file is authoritative.

@@ -23,12 +23,14 @@ arguments: [docx_file]
 
 > **路径**：下面的命令统一写 `~/.agents/skills/docx-to-md/`。装在别处也能用，换成实际位置即可：`~/.claude/skills/docx-to-md/`、`~/.gemini/config/skills/docx-to-md/`，或相对本 SKILL.md 的路径，三处有一处存在就行。
 
+> **Python**：`uv run` 会装上每个脚本里 `# /// script` 块列出的包（这里是 `python-docx`, `pymupdf`）。没有 uv 时用虚拟环境，不要装进系统 Python：`python3 -m venv ~/.venvs/docx-to-md && ~/.venvs/docx-to-md/bin/pip install python-docx pymupdf`，然后把下面每条命令里的 `PYTHONUNBUFFERED=1 uv run` 换成 `~/.venvs/docx-to-md/bin/python -u`。
+
 ```bash
 # 基础转换（默认输出图片至相对目录 figures_<docname>/）
-PYTHONUNBUFFERED=1 uv run --python 3.12 --with python-docx python $HOME/.agents/skills/docx-to-md/scripts/convert_docx_to_md.py input.docx output.md
+PYTHONUNBUFFERED=1 uv run $HOME/.agents/skills/docx-to-md/scripts/convert_docx_to_md.py input.docx output.md
 
 # 注入 LaTeX 公式映射字典与自定义图片说明
-PYTHONUNBUFFERED=1 uv run --python 3.12 --with python-docx python $HOME/.agents/skills/docx-to-md/scripts/convert_docx_to_md.py input.docx output.md \
+PYTHONUNBUFFERED=1 uv run $HOME/.agents/skills/docx-to-md/scripts/convert_docx_to_md.py input.docx output.md \
     --media-dir figures \
     --formula-map formula_map.json \
     --image-alts image_alts.json
@@ -37,7 +39,7 @@ PYTHONUNBUFFERED=1 uv run --python 3.12 --with python-docx python $HOME/.agents/
 ### 1.2 高清公式切片提取（用于多模态视觉比对与 AI 纠错）
 一键生成 300 DPI 超清公式页面图及自动裁剪的单公式小图（如 `eq_5.1-1.png`），供多模态 AI 审阅纠错：
 ```bash
-PYTHONUNBUFFERED=1 uv run --python 3.12 --with pymupdf python $HOME/.agents/skills/docx-to-md/scripts/extract_formula_images.py input.docx --out-dir pdf_formula_pages
+PYTHONUNBUFFERED=1 uv run $HOME/.agents/skills/docx-to-md/scripts/extract_formula_images.py input.docx --out-dir pdf_formula_pages
 ```
 
 ---
@@ -130,6 +132,7 @@ Word 中作者常用大量空格将两张或三张图片并排摆放（如 `图2
   1. 字符长度 $\le 45$；
   2. 绝不以标点符号结尾：`。`、`：`、`:`；
   3. 绝不以引出词结尾：`如下`、`所示`、`如下表`、`如下图`。
+- **内置标题样式保留其级别**：样式为 `Heading N`（或 `标题 N`）的段落，只要通过上面的守卫、又没被编号或关键词规则认出来，就转成 N 级标题。那些规则原来只认 `Heading 1`（当文档标题）和 `Heading 4`，所以像 `背景`、`Design goals` 这样的 `Heading 2` / `Heading 3` 会变成正文，而 `pandoc` 会保留成标题。编号与关键词规则仍然优先（`1.1 ...` 照旧是 `###`）；超过 45 个字符的带样式标题仍是正文：实测把本仓库的 `README.md` 转成 `.docx` 再转回来，17 个标题保住了 14 个（原来是 1 个），没保住的 3 个正是超过 45 个字符的那几个。
 
 ### 4.5 DrawingML 图像节点全局去重
 `<w:drawing>` 通常作为 `<w:r>` 的子元素存在，若同时查询两者会导致同一张图片被提取两次并连续输出。

@@ -198,7 +198,7 @@ chmod 700 "$HOME/.local/bin/debian" "$HOME/.local/bin/Debian"
   * 通过 `debian --exec /root/setup-debian-env.sh` 直接跨边界触发阶段二。
 * **阶段二（Debian 容器端）**：[`scripts/02-debian-setup-env.sh`](scripts/02-debian-setup-env.sh)（即 [`setup-debian-env.sh`](scripts/setup-debian-env.sh)）
   * **npmmirror** 承载 Node.js LTS 官方预编译二进制包下载与 npm/pnpm 全局注册表；
-  * **清华 TUNA 源** 承载 Debian APT 基础软件仓库与 uv/Python 3.12 的 PyPI 镜像；
+  * **清华 TUNA 源** 承载 Debian APT 基础软件仓库与 uv/Python 3.13（uv 托管、全局默认）的 PyPI 镜像；
   * 自动配置 UTF-8 语言环境、时区以及 `PYTHONUNBUFFERED=1` 规范。
 
 在 Termux 中执行如下命令即可一口气完成全量部署：

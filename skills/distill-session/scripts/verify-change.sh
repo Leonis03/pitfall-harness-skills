@@ -81,23 +81,58 @@ $(scope_files)
 EOF
 [ "$crlf" -eq 0 ] && note ok "no CRLF in scope (.bat/.cmd/.reg exempt by .gitattributes)"
 
-# ------------------------------------------------------------------- pure ASCII
-# Names, config files and skill FRONTMATTER are ASCII; a skill body may be
-# Chinese, so the frontmatter check reads only the header.
-echo "== pure ASCII =="
+# ----------------------------------------------------------- charset (ASCII/GBK)
+# The same rules as tools/lint.sh (ascii-content, script-charset and the
+# frontmatter part of skill-frontmatter), so a change that lint passes passes
+# here too. Pure ASCII: AGENTS.md, agent-routing.md, config originals
+# (anything under a files/ directory that is not Markdown, minus lint's
+# ASCII_EXEMPT), Windows-native scripts (.ps1 .psm1 .psd1 .bat .cmd .reg) and
+# SKILL.md frontmatter. Every other script (.py .sh .bash .js .mjs) may hold
+# Chinese but must be GBK-encodable. Vendored skills are skipped.
+#
+# This section once drifted from lint.sh: it held every .sh to pure ASCII
+# (AGENTS.md allows Chinese there) and counted the CR of a CRLF .reg as
+# non-ASCII (.gitattributes keeps those CRLF on purpose), so --all failed 5
+# checks on a tree lint passed. Hence the byte test below is lint's
+# `[^[:print:][:space:]]`, which lets CR through, and the two lists are read
+# from lint.sh and publish.sh instead of copied.
+echo "== charset =="
 afail=0
-for f in $(scope_files | grep -E '\.(ps1|sh|reg|service|timer|yaml|yml|json)$'; echo AGENTS.md); do
+non_ascii() { LC_ALL=C grep -q '[^[:print:][:space:]]' -- "$1" 2>/dev/null; }
+ascii_exempt=$(sed -n '/^ASCII_EXEMPT=(/,/^)/s/^ *"\([^"]*\)".*/\1/p' tools/lint.sh)
+vendored=$(sed -n 's/^VENDORED=(\([^)]*\)).*/\1/p' tools/publish.sh)
+have_gbk=0; printf 'a' | iconv -f UTF-8 -t GBK >/dev/null 2>&1 && have_gbk=1
+while IFS= read -r f; do
     [ -f "$f" ] || continue
-    if LC_ALL=C grep -q '[^ -~	]' -- "$f" 2>/dev/null; then
-        bad "$f has non-ASCII (config files are ASCII, comments included)"; afail=1
-    fi
-done
-for f in $(scope_files | grep -E '/SKILL\.md$'); do
-    if head -n 5 -- "$f" | LC_ALL=C grep -q '[^ -~	]'; then
-        bad "$f has non-ASCII in its frontmatter (the body may be Chinese)"; afail=1
-    fi
-done
-[ "$afail" -eq 0 ] && note ok "config files and skill frontmatter are ASCII"
+    case "$f" in agent/skills/*/*)
+        s=$(printf '%s' "$f" | cut -d/ -f3)
+        case " $vendored " in *" $s "*) continue ;; esac ;;
+    esac
+    case "$f" in
+        AGENTS.md|agent-routing.md)
+            non_ascii "$f" && { bad "$f has non-ASCII ($f is pure ASCII)"; afail=1; } ;;
+        *.ps1|*.psm1|*.psd1|*.bat|*.cmd|*.reg)
+            non_ascii "$f" && { bad "$f has non-ASCII (PowerShell 5.1 / cmd / regedit read it in the ANSI code page)"; afail=1; } ;;
+        */files/*.md) ;;
+        */files/*)
+            printf '%s\n' "$ascii_exempt" | grep -qxF -- "$f" && continue
+            non_ascii "$f" && { bad "$f has non-ASCII (config originals are ASCII, comments included)"; afail=1; } ;;
+        */SKILL.md)
+            fm=$(awk 'NR==1 { if ($0 != "---") exit 1; next } $0 == "---" { found=1; exit } { print } END { if (!found) exit 1 }' "$f")
+            printf '%s' "$fm" | LC_ALL=C grep -q '[^[:print:][:space:]]' \
+                && { bad "$f has non-ASCII in its frontmatter (the body may be Chinese)"; afail=1; } ;;
+    esac
+    case "$f" in
+        *.py|*.sh|*.bash|*.js|*.mjs)
+            [ "$have_gbk" -eq 1 ] || continue
+            iconv -f UTF-8 -t GBK "$f" >/dev/null 2>&1 \
+                || { bad "$f has a character GBK cannot encode (emoji, check mark, ...); use [OK]/[FAIL] or a GBK sign"; afail=1; } ;;
+    esac
+done <<EOF
+$(scope_files)
+EOF
+[ "$have_gbk" -eq 1 ] || printf '  WARN  iconv with GBK support not found; script charsets not checked\n'
+[ "$afail" -eq 0 ] && note ok "ASCII where required, GBK-encodable scripts"
 
 # ------------------------------------------------------------ skill descriptions
 # An unquoted YAML description containing ": " makes strict parsers drop the

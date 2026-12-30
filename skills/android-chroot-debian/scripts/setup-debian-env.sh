@@ -6,7 +6,7 @@
 #   - Base packages: ca-certificates, git, jq, curl, procps, etc.
 #   - Locales (UTF-8) and timezone (Asia/Shanghai)
 #   - Node.js LTS, npm, and pnpm: npmmirror (registry and binary distribution)
-#   - uv and Python 3.12: Tsinghua PyPI mirror
+#   - uv and a uv-managed Python 3.13 (global default): Tsinghua PyPI mirror
 #   - Global runtime conventions (PYTHONUNBUFFERED=1, UTF-8)
 #
 # Rule: Keep pure ASCII in script logic and comments.
@@ -77,14 +77,18 @@ npm config set registry https://registry.npmmirror.com --global
 npm install -g pnpm
 pnpm config set registry https://registry.npmmirror.com --global
 
-# 5. uv & Python 3.12 via Tsinghua PyPI Mirror
-echo "[5/6] Installing uv and Python 3.12 with Tsinghua PyPI mirror..."
+# 5. uv & Python 3.13 via Tsinghua PyPI Mirror
+echo "[5/6] Installing uv and Python 3.13 with Tsinghua PyPI mirror..."
 mkdir -p /root/.local/bin /root/.config/uv
 if ! command -v uv >/dev/null 2>&1; then
     curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="/root/.local/bin" sh
 fi
 
+# only-managed: Debian 13's own python3 is also 3.13, and without this uv
+# would satisfy the 3.13 pin with it instead of its managed copy.
 cat << 'EOF' > /root/.config/uv/uv.toml
+python-preference = "only-managed"
+
 [pip]
 index-url = "https://pypi.tuna.tsinghua.edu.cn/simple"
 
@@ -92,10 +96,9 @@ index-url = "https://pypi.tuna.tsinghua.edu.cn/simple"
 url = "https://pypi.tuna.tsinghua.edu.cn/simple"
 default = true
 EOF
-echo "3.12" > /root/.config/uv/.python-version
-
-# Pre-install Python 3.12 via uv
-/root/.local/bin/uv python install 3.12
+# Pre-install Python 3.13 via uv, then make it the default for a plain `uv run`
+/root/.local/bin/uv python install --no-bin 3.13
+/root/.local/bin/uv python pin --global 3.13
 
 # 6. Global Shell Conventions & Path Injections
 echo "[6/6] Injecting environment defaults into /root/.bashrc..."
@@ -128,7 +131,7 @@ echo "Node.js:  $(node -v 2>/dev/null || echo 'N/A')"
 echo "npm:      $(npm -v 2>/dev/null || echo 'N/A')"
 echo "pnpm:     $(pnpm -v 2>/dev/null || echo 'N/A')"
 echo "uv:       $(/root/.local/bin/uv --version 2>/dev/null || echo 'N/A')"
-echo "Python:   $(/root/.local/bin/uv run --python 3.12 python --version 2>/dev/null || echo 'N/A')"
+echo "Python:   $(/root/.local/bin/uv run --no-project python --version 2>/dev/null || echo 'N/A')"
 echo "Registries:"
 echo "  npm:    $(npm config get registry 2>/dev/null || echo 'N/A')"
 echo "  pnpm:   $(pnpm config get registry 2>/dev/null || echo 'N/A')"

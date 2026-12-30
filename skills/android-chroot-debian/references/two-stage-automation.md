@@ -31,7 +31,7 @@ This reference documents the **two-stage automated pipeline** designed to execut
     ├── 2. Install base utilities (ca-certificates, git, jq, locales, tzdata, etc.)
     ├── 3. Configure UTF-8 locales and Asia/Shanghai timezone
     ├── 4. Deploy Node.js LTS, npm, and pnpm via npmmirror
-    ├── 5. Deploy uv & Python 3.12 via Tsinghua PyPI mirror
+    ├── 5. Deploy uv & Python 3.13 via Tsinghua PyPI mirror
     ├── 6. Inject Agent conventions (PYTHONUNBUFFERED=1, UTF-8) into shell profiles
     └── 7. Execute automated health check (/root/verify-chroot-env.sh)
 ```
@@ -99,11 +99,11 @@ Network latency and stability within mainland China require deliberate mirror se
    - Downloads `node-${NODE_VER}-linux-arm64.tar.xz` directly from npmmirror and unpacks into `/usr/local`.
    - Executes `npm config set registry https://registry.npmmirror.com --global`.
    - Installs `pnpm` globally via npm and sets its registry to npmmirror.
-4. **uv and Python 3.12 via Tsinghua PyPI**:
+4. **uv and Python 3.13 via Tsinghua PyPI**:
    - Installs Astral `uv` into `/root/.local/bin/uv`.
-   - Generates `/root/.config/uv/uv.toml` with default `index-url = "https://pypi.tuna.tsinghua.edu.cn/simple"`.
-   - Pins `echo "3.12" > /root/.config/uv/.python-version`.
-   - Pre-installs Python 3.12 runtime with `uv python install 3.12`.
+   - Generates `/root/.config/uv/uv.toml` with default `index-url = "https://pypi.tuna.tsinghua.edu.cn/simple"` and `python-preference = "only-managed"` (Debian 13's own `python3` is also 3.13; without it uv would use that one).
+   - Pre-installs Python 3.13 runtime with `uv python install --no-bin 3.13` (`--no-bin`: no `python3.13` link in `~/.local/bin` to shadow the system one).
+   - Makes it the default with `uv python pin --global 3.13` (writes `/root/.config/uv/.python-version`), so commands are a plain `uv run ...`.
 5. **Runtime Conventions**:
    Appends `PYTHONUNBUFFERED=1` and `/root/.local/bin` to `/root/.bashrc` and `/root/.profile` to guarantee real-time stdout streaming during agent executions.
 6. **Self-Verification**:

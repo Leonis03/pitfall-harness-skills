@@ -1,10 +1,14 @@
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# /// script
+# dependencies = ["pillow"]
+# ///
 """
 Render Monospace / CJK Tables & Text directly to high-res PNG image.
 
 Usage:
-  uv run --with pillow python table_to_image.py input.txt output.png
-  echo -e "┌──────┬──────┐\n│ 中文 │ 100% │\n└──────┴──────┘" | uv run --with pillow python table_to_image.py - output.png
+  uv run table_to_image.py input.txt output.png      # or python3, with pillow installed
+  echo -e "┌──────┬──────┐\n│ 中文 │ 100% │\n└──────┴──────┘" | uv run table_to_image.py - output.png
 """
 
 import sys
@@ -43,7 +47,7 @@ def render_table_to_image(text: str, output_path: str,
     
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     img.save(output_path)
-    print(f"✅ Table image successfully generated: {output_path} ({img_w}x{img_h})")
+    print(f"[OK] Table image successfully generated: {output_path} ({img_w}x{img_h})")
 
 def main():
     parser = argparse.ArgumentParser(description="Render CJK monospace table to image")

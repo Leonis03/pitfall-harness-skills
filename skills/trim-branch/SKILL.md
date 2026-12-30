@@ -11,6 +11,13 @@ Fix Claude Code conversation JSONL files that have forked into multiple branches
 
 Claude Code stores conversations as a linked list via `parentUuid`. When session limits, retries, or concurrent resumes occur, multiple messages can share the same parent — creating a fork. `--resume` picks one branch (often the wrong one), and messages on the other branch become invisible.
 
+Two shapes look like forks and are not, and the script skips both:
+
+- **Parallel tool calls.** One response with several `tool_use` blocks is written as a chain of assistant records, one block each, and each `tool_result` hangs off the record holding its call. The conversation goes on from the result written last, which is the call that *finished* last, not the last call: when the last call finishes first, the whole "`tool_use` B -> result B" limb hangs off the chain (4 of 16 real sessions measured). So the script treats one API response (every record sharing a `message.id`, plus the results answering it) as one unit: members that lead nowhere are side records, and an extraction keeps every member of a response it touches. Without them the transcript loses a tool's output, or has a `tool_use` with no `tool_result`, which the Messages API rejects.
+- **Records between messages.** Attachments (hook output, reminders) chain through `parentUuid` too, so a message followed by one is not a leaf.
+
+A version that counted every parent with several children reported 7 branch points and 31 tips on a session with no fork at all, and its "deepest branch" dropped 7 tool results. The script now prints the number of parallel tool results it set aside, and if an extraction would still lose a `tool_result` that exists in the input, it warns, exits 1, and refuses `--replace`. The check reads the expected calls from the input, per kept response, so a call dropped together with its result is caught too.
+
 ## Workflow
 
 ### Step 1: Analyze the JSONL

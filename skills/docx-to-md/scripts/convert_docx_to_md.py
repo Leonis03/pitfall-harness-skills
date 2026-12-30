@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
+# /// script
+# dependencies = ["python-docx"]
+# ///
 """
 High-Fidelity DOCX to Markdown Converter with Universal Formula Mapping & Layout Recovery.
 
@@ -518,6 +521,17 @@ def convert_docx_to_markdown(docx_path, output_md_path, media_dir=None, formula_
             # Sub-items starting with （1）, （2）, etc. only if style is explicitly a Heading style
             if style in ("Heading 4", "4") and is_heading_candidate:
                 raw_blocks.append(("h4", f"#### {guard_txt}\n\n"))
+                continue
+            # Any other paragraph in a built-in Word heading style keeps that
+            # level. The rules above honour only Heading 1 (as the title) and
+            # Heading 4, so a Heading 2 / 3 whose text matched none of their
+            # patterns ("背景", "Design goals") came out as body text, where
+            # pandoc keeps it a heading. Style AND the candidate guard, as
+            # section 4.4 requires; the pattern rules above still win.
+            m_style = re.fullmatch(r'(?:heading|标题)\s*([1-6])', (style or "").strip(), re.IGNORECASE)
+            if m_style and is_heading_candidate:
+                level = int(m_style.group(1))
+                raw_blocks.append((f"h{level}", f"{'#' * level} {guard_txt}\n\n"))
                 continue
             # Captions
             if style == "图注" or (guard_txt.startswith("图") and any(c.isdigit() for c in guard_txt[:8]) and len(guard_txt) < 120):

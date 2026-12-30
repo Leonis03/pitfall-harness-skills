@@ -34,7 +34,7 @@ env -u http_proxy -u https_proxy -u all_proxy \
     -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
     HF_ENDPOINT=https://hf-mirror.com \
     PYTHONUNBUFFERED=1 \
-    uv run --python 3.12 --with huggingface_hub python your_script.py
+    uv run --with huggingface_hub python your_script.py
 ```
 
 `PYTHONUNBUFFERED=1` keeps the progress bar visible in a captured log.

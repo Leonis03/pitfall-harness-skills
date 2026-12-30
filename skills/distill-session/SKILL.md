@@ -38,14 +38,18 @@ have not verified.
 
 ## 1. Find the file
 
-[`../../AGENTS.md`](../../../AGENTS.md) has a **Request -> files to edit** table.
+[`../../agent-routing.md`](../../../agent-routing.md) (linked from the root `AGENTS.md`)
+has a **Request -> files to edit** table.
 That table is the router; use it rather than guessing. It maps intent to the
 canonical file for each area.
 
 If the finding is a **pitfall** rather than a change, the rule is narrower: it goes
-in the doc of the area it belongs to, and it gets **one row in the root README
-pitfall index**, mirrored into `README.zh.md`. The index deliberately stays in the
-README because it is the most interesting thing here.
+in the doc of the area it belongs to, and it gets **one entry in the pitfall index**:
+an `en` row and its direct translation as the `zh` row in the root
+`pitfall-index.txt`, then `bash tools/gen-pitfall-index.sh` to regenerate the tables
+in both root READMEs. Never edit those tables by hand -- `lint.sh` fails on a stale
+one. The index deliberately stays in the README because it is the most interesting
+thing here; the data file is only its source.
 
 If nothing fits, it is a **new directory or a new skill** -- and both are layout
 changes, which carry extra obligations (step 5).
@@ -127,7 +131,8 @@ strict parsers drop the skill **without an error**.
 ## 6. Verify
 
 `scripts/verify-change.sh` runs the mechanical part: the privacy gate, relative
-links, pure-ASCII on the surfaces that require it, and line endings.
+links, the charset rules of `tools/lint.sh` (pure ASCII where required,
+GBK-encodable elsewhere), and line endings.
 
 ```bash
 bash scripts/verify-change.sh          # against the working tree
@@ -141,7 +146,7 @@ necessary, not sufficient.
 ## 7. Land it
 
 - `git fetch` first. If the working tree moves under you, use
-  `git worktree add tmp/<name>` rather than switching branches.
+  `git worktree add tmp/wt/<name>` rather than switching branches.
 - Branch, commit, PR against `main`. Never force-push `main`.
 - Write the commit body as **why**, with the measurement in it. A commit that
   only says what changed is a diff someone will misread later.

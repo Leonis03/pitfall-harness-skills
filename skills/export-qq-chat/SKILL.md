@@ -48,12 +48,12 @@ cd <qq-nt-export-dir>
 #    (config.json must be UTF-8 WITHOUT BOM -- tool reads with plain utf-8.)
 
 # 1. Key scan (QQ must be running and signed in)
-uv run --python 3.12 --with sqlcipher3-wheels --with pycryptodome --with zstandard `
+uv run --with sqlcipher3-wheels --with pycryptodome --with zstandard `
   python scripts/ntqq_key_scan.py
 # Writes key+salt back to config.json, also saves ntqq_key_scan.json to work_dir.
 
 # 2. Decrypt main message DB
-uv run --python 3.12 --with sqlcipher3-wheels --with pycryptodome --with zstandard `
+uv run --with sqlcipher3-wheels --with pycryptodome --with zstandard `
   python scripts/ntqq_decrypt.py
 # Produces: work_dir\nt_msg_plain.db  (standard plain SQLite, integrity_check=ok)
 
@@ -70,16 +70,16 @@ $out = Join-Path $PWD 'work_<qq>\ntqq_db_key.json'
 [IO.File]::WriteAllText($out, (@{ all_nt_db_keys = $uniq } | ConvertTo-Json -Depth 4),
   [Text.UTF8Encoding]::new($false))
 
-uv run --python 3.12 --with sqlcipher3-wheels --with pycryptodome --with zstandard `
+uv run --with sqlcipher3-wheels --with pycryptodome --with zstandard `
   python scripts/ntqq_aux_decrypt.py --keys-json work_<qq>\ntqq_db_key.json
 
 # 4. Export
-uv run --python 3.12 --with sqlcipher3-wheels --with pycryptodome --with zstandard `
+uv run --with sqlcipher3-wheels --with pycryptodome --with zstandard `
   python scripts/ntqq_export.py
 # Outputs: output_dir\txt\*.txt, output_dir\json\*.json, sessions_index.json
 
 # 5. Verify
-uv run --python 3.12 --with sqlcipher3-wheels --with pycryptodome --with zstandard `
+uv run --with sqlcipher3-wheels --with pycryptodome --with zstandard `
   python scripts/ntqq_verify.py
 # Checks: every JSON file valid, message count matches index, no parse errors.
 ```

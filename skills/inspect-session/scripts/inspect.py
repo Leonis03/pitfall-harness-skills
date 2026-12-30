@@ -16,6 +16,8 @@ Capabilities:
 - Filter failed commands and tool errors (--errors)
 - Full-text keyword search (--search / --grep)
 - Export to structured Markdown or JSON
+- Render a screenshot-ready HTML page in the style of the Claude Code
+  desktop app (--export-html, implemented in html_export.py)
 """
 
 import argparse
@@ -38,27 +40,16 @@ except (AttributeError, ValueError):
     pass
 
 
-# The views print status markers (check mark, cross, emoji role labels) that
-# a legacy console code page cannot encode. On a Chinese Windows console the
-# piped stdout is GBK, and the first marker killed the run with
-# UnicodeEncodeError. PYTHONIOENCODING is no fix: `python -I` ignores every
-# PYTHON* variable. So stdout/stderr get an error handler that turns each
-# marker into an ASCII stand-in (keeping ok/failed distinguishable) and any
-# other unencodable character into '?'. A UTF-8 stream never calls it.
+# The views once printed emoji status markers, and on a Chinese Windows the
+# piped stdout is GBK: the first marker killed the run with UnicodeEncodeError.
+# The markers are ASCII now ([ok], [X], -, *), which is what this handler used
+# to substitute, so the output reads the same everywhere. The handler stays for
+# the transcript text the views print, which can hold any character: each one
+# the stream cannot encode becomes '?'. PYTHONIOENCODING is no fix: `python -I`
+# ignores every PYTHON* variable. A UTF-8 stream never calls the handler.
 _ASCII_MARKERS = {
-    "\u2713": "[ok]",  # check mark
-    "\u274c": "[X]",  # cross mark
-    "\u25a0": "#",  # black square, summary bars
-    "\u2014": "--",  # em dash
-    "\U0001f4c4": "*",  # page, file heading
-    "\U0001f527": "-",  # wrench, tool call
-    "\U0001f9d1": "",  # person, USER label
-    "\U0001f916": "",  # robot, ASSISTANT label
-    "\u2699": "",  # gear, SYSTEM label
-    "\ufe0f": "",  # emoji presentation selector
-    "\U0001f331": "",  # seedling, fork point
-    "\U0001f33f": "",  # herb, branch A
-    "\U0001f342": "",  # leaf, branch B
+    "\u25a0": "#",  # black square, summary bars (GBK has it; cp1252 does not)
+    "\u2014": "--",  # em dash (GBK has it; cp437 does not)
 }
 
 
@@ -326,9 +317,14 @@ class TranscriptParser:
         self.notes: List[str] = []
         self.messages: List[TranscriptMessage] = []
         self.uuid_to_msg: Dict[str, TranscriptMessage] = {}
-        self.children: Dict[str, List[TranscriptMessage]] = defaultdict(list)
-        self.branch_tips: List[Tuple[TranscriptMessage, int]] = []
-        self.branch_points: List[Tuple[TranscriptMessage, List[TranscriptMessage]]] = []
+        # Claude Code only (_build_branch_indices): the parentUuid DAG over
+        # every record on it, displayed or not -- tool-result holders,
+        # attachments and hook summaries sit on the chain too.
+        self.dag_nodes: Dict[str, Tuple[int, Dict[str, Any]]] = {}  # uuid -> (position, record)
+        self.dag_parent: Dict[str, Optional[str]] = {}
+        self.branch_tips: List[Tuple[str, int]] = []  # (leaf uuid, depth), deepest first
+        self.branch_points: List[str] = []  # uuids where two branches part, in file order
+        self._dead_end_anchor: Dict[str, Optional[str]] = {}  # off-chain uuid -> chain uuid it hangs from
         self._load_file()
 
     def _load_file(self):
@@ -452,10 +448,12 @@ class TranscriptParser:
                             )
                         )
 
-            # Skip messages that are only tool_result responses without user prompt
+            # A user record that only carries tool_result blocks is not shown
+            # (its output is attached to the tool call above). It still sits
+            # on the parentUuid chain: _build_branch_indices reads it from
+            # raw_records, not from here.
             full_text = "\n".join(p for p in text_parts if p.strip()).strip()
             if t == "user" and not full_text and not tools:
-                # This was likely just a tool_result holder
                 continue
 
             tmsg = TranscriptMessage(
@@ -1095,56 +1093,228 @@ class TranscriptParser:
             tr.is_error = True
             tr.details["background_status"] = status
 
+    # Claude Code record types that sit on the parentUuid DAG.
+    _DAG_TYPES = ("user", "assistant", "system", "attachment")
+
+    @staticmethod
+    def _only_tool_results(obj: Dict[str, Any]) -> bool:
+        content = (obj.get("message") or {}).get("content")
+        return isinstance(content, list) and bool(content) and all(
+            isinstance(b, dict) and b.get("type") == "tool_result" for b in content
+        )
+
+    @staticmethod
+    def _is_synthetic(obj: Dict[str, Any]) -> bool:
+        """An assistant record Claude Code wrote itself rather than the model
+        ("API Error: Connection lost mid-response", "Not logged in")."""
+        return obj.get("type") == "assistant" and (
+            bool(obj.get("isApiErrorMessage"))
+            or (obj.get("message") or {}).get("model") == "<synthetic>"
+        )
+
     def _build_branch_indices(self):
+        """Find the branches of a Claude Code transcript.
+
+        The DAG holds every user/assistant/system/attachment record, shown or
+        not. A compact boundary has no parentUuid; its logicalParentUuid
+        continues the chain into the history before the compaction. A
+        subagent transcript is sidechain records only: those are taken when
+        the file has no main-chain records at all.
+
+        A branch tip is a user/assistant record with no user/assistant
+        descendant (hook summaries and attachments hang off the main line as
+        one-record stubs and never end a branch), unless it is a dead end
+        inside one assistant message. One API response is written as one
+        assistant record per content block, all with the same message.id.
+        With parallel tool calls each result hangs off its own tool_use
+        record, and the conversation goes on from whichever result was
+        written last, so the other results -- and with them a skill body
+        (an isMeta user record after the Skill result) or an API-error
+        record written when the stream broke -- are left as leaves. Newer
+        transcripts instead chain the next tool_use under the previous
+        result; nothing dangles then, but while the file is being written
+        the newest tool_use is the leaf.
+
+        So a region is one assistant message: its records, plus the tool
+        results, isMeta records and synthetic records hanging off them. A
+        leaf inside a region ends no branch when the conversation left the
+        region from elsewhere. When it never left (the transcript, or this
+        branch, ends inside that message), the deepest leaf of the region
+        stays. A synthetic record beside a retry of the same prompt is also
+        a dead end.
+
+        Tips are ranked deepest first, the later record first on a tie; the
+        depth counts every DAG record on the path from the root.
+        """
         if self.format != "claude":
             return
 
-        for m in self.messages:
-            if m.parent_uuid:
-                self.children[m.parent_uuid].append(m)
+        nodes: Dict[str, Tuple[int, Dict[str, Any]]] = {}
+        for take_sidechain in (False, True):
+            for pos, (_, obj) in enumerate(self.raw_records):
+                u = obj.get("uuid")
+                if u and obj.get("type") in self._DAG_TYPES and bool(obj.get("isSidechain")) == take_sidechain:
+                    nodes[u] = (pos, obj)
+            if nodes:
+                break
+        if not nodes:
+            return
+        self.dag_nodes = nodes
+        for u, (_, obj) in nodes.items():
+            p = obj.get("parentUuid") or obj.get("logicalParentUuid")
+            self.dag_parent[u] = p if p in nodes and p != u else None
 
-        # Find branch points (parent with > 1 children)
-        for parent_uuid, child_list in self.children.items():
-            if len(child_list) > 1:
-                parent_msg = self.uuid_to_msg.get(parent_uuid)
-                if parent_msg:
-                    self.branch_points.append((parent_msg, child_list))
+        depth = self._dag_depths()
 
-        self.branch_points.sort(key=lambda x: x[0].index)
+        # Conversation parent: the nearest user/assistant ancestor.
+        conv = [u for u, (_, o) in nodes.items() if o.get("type") in ("user", "assistant")]
+        conv_set = set(conv)
+        conv_parent: Dict[str, Optional[str]] = {}
+        for u in conv:
+            seen = set()
+            cur = self.dag_parent[u]
+            while cur and cur not in conv_set and cur not in seen:
+                seen.add(cur)
+                cur = self.dag_parent[cur]
+            conv_parent[u] = cur if cur in conv_set else None
+        conv_kids: Dict[str, int] = defaultdict(int)
+        for p in conv_parent.values():
+            if p:
+                conv_kids[p] += 1
 
-        # Find branch tips (leaf nodes)
-        parent_uuids = set(self.children.keys())
-        tips = []
-        for m in self.messages:
-            if not m.uuid:
+        # One region per assistant message: its records, plus the tool
+        # results, isMeta and synthetic records hanging off them. Keyed by
+        # the region's first record. User prompts belong to no region.
+        region: Dict[str, Optional[str]] = {}
+
+        def message_key(u: str) -> Optional[str]:
+            obj = nodes[u][1]
+            if obj.get("type") != "assistant" or self._is_synthetic(obj):
+                return None
+            mid = (obj.get("message") or {}).get("id")
+            return mid if isinstance(mid, str) and mid else u
+
+        for u in conv:
+            if u in region:
                 continue
-            if m.uuid not in parent_uuids or len(self.children[m.uuid]) == 0:
-                # Calculate depth
-                chain = self._trace_chain(m)
-                tips.append((m, len(chain)))
+            path, on_path = [], set()
+            cur: Optional[str] = u
+            while cur and cur not in region and cur not in on_path:
+                on_path.add(cur)
+                path.append(cur)
+                cur = conv_parent[cur]
+            above = region.get(cur) if cur else None
+            for k in reversed(path):
+                obj = nodes[k][1]
+                own = message_key(k)
+                if own is not None:
+                    # Another record of the message the region above holds.
+                    region[k] = above if above is not None and message_key(above) == own else k
+                elif above is not None and (
+                    self._only_tool_results(obj) or self._is_synthetic(obj) or obj.get("isMeta")
+                ):
+                    region[k] = above
+                elif self._is_synthetic(obj):
+                    region[k] = k
+                else:
+                    region[k] = None
+                above = region[k]
 
-        tips.sort(key=lambda x: -x[1])
-        self.branch_tips = tips
+        # Where the conversation leaves a region: a child outside it.
+        exits: set = set()
+        leaves_in: Dict[str, List[str]] = defaultdict(list)
+        for u in conv:
+            p = conv_parent[u]
+            if p and region[p] is not None and region[u] != region[p]:
+                exits.add(region[p])
+            if not conv_kids[u] and region[u] is not None:
+                leaves_in[region[u]].append(u)
 
-    def _trace_chain(self, leaf_msg: TranscriptMessage) -> List[TranscriptMessage]:
-        chain = []
-        curr = leaf_msg
-        visited = set()
-        while curr:
-            if curr.uuid and curr.uuid in visited:
-                break
-            if curr.uuid:
-                visited.add(curr.uuid)
-            chain.append(curr)
-            if curr.parent_uuid and curr.parent_uuid in self.uuid_to_msg:
-                curr = self.uuid_to_msg[curr.parent_uuid]
+        def dead_end(u: str) -> bool:
+            r = region[u]
+            if r is None:
+                return False
+            if r in exits:
+                return True  # the conversation went on from this message elsewhere
+            if u != max(leaves_in[r], key=lambda s: (depth[s], nodes[s][0])):
+                return True  # the transcript ends here: one leaf stands for the message
+            p = conv_parent[u]
+            # An API error written beside a retry of the same prompt.
+            return self._is_synthetic(nodes[u][1]) and r == u and p is not None and conv_kids[p] > 1
+
+        tips = [u for u in conv if not conv_kids[u] and not dead_end(u)]
+        tips.sort(key=lambda u: (-depth[u], -nodes[u][0]))
+        self.branch_tips = [(u, depth[u]) for u in tips]
+
+        # Fork points: where the chains of two tips part.
+        live: set = set()
+        next_of: Dict[str, set] = defaultdict(set)
+        for leaf in tips:
+            chain = self._trace_uuids(leaf)
+            live.update(chain)
+            for a, b in zip(chain, chain[1:]):
+                next_of[a].add(b)
+        self.branch_points = sorted((u for u, s in next_of.items() if len(s) > 1), key=lambda u: nodes[u][0])
+
+        # Every record off the tip chains belongs to the nearest chain record
+        # above it: a dead end belongs to the branch it grew from.
+        anchor: Dict[str, Optional[str]] = {}
+        for u in nodes:
+            if u in live or u in anchor:
+                continue
+            path, seen = [], set()
+            cur: Optional[str] = u
+            while cur and cur not in live and cur not in anchor and cur not in seen:
+                seen.add(cur)
+                path.append(cur)
+                cur = self.dag_parent[cur]
+            if cur in live:
+                found = cur
+            elif cur in anchor:
+                found = anchor[cur]
             else:
-                break
+                found = None  # a root without tips, or a cycle
+            for k in path:
+                anchor[k] = found
+        self._dead_end_anchor = anchor
+
+    def _dag_depths(self) -> Dict[str, int]:
+        """Records on the path from the root to each DAG record, inclusive."""
+        depth: Dict[str, int] = {}
+        for u in self.dag_nodes:
+            path, on_path = [], set()
+            cur: Optional[str] = u
+            while cur and cur not in depth and cur not in on_path:
+                on_path.add(cur)
+                path.append(cur)
+                cur = self.dag_parent[cur]
+            base = depth.get(cur, 0) if cur else 0
+            for k in reversed(path):
+                base += 1
+                depth[k] = base
+        return depth
+
+    def _trace_uuids(self, leaf: str) -> List[str]:
+        """DAG records from the root down to leaf."""
+        chain: List[str] = []
+        seen = set()
+        cur: Optional[str] = leaf
+        while cur and cur not in seen:
+            seen.add(cur)
+            chain.append(cur)
+            cur = self.dag_parent.get(cur)
         chain.reverse()
         return chain
 
     def get_branch_messages(self, branch_rank: int = 1) -> List[TranscriptMessage]:
-        """Return messages along the Nth deepest branch (1 = deepest)."""
+        """Messages of the Nth deepest branch (1 = deepest), in file order.
+
+        A branch is its root-to-tip chain plus the dead ends that grew off
+        that chain (see _build_branch_indices): the other calls of a parallel
+        batch, a dangling API-error record. Records that are not shown
+        (tool-result holders, attachments) carry the chain but are not
+        returned.
+        """
         if self.format != "claude" or not self.branch_tips:
             return self.messages
 
@@ -1152,8 +1322,9 @@ class TranscriptParser:
         if idx < 0 or idx >= len(self.branch_tips):
             return self.messages
 
-        leaf = self.branch_tips[idx][0]
-        return self._trace_chain(leaf)
+        chain = set(self._trace_uuids(self.branch_tips[idx][0]))
+        keep = chain | {u for u, a in self._dead_end_anchor.items() if a in chain}
+        return [m for m in self.messages if m.uuid in keep]
 
 
 # ----------------------------------------------------------------------
@@ -1216,7 +1387,7 @@ def view_summary(parser: TranscriptParser, branch_filter: Optional[int] = None):
     if parser.format == "claude":
         branch_count = len(parser.branch_tips)
         fork_count = len(parser.branch_points)
-        status = "Linear (No branches)" if fork_count == 0 else f"Branched ({fork_count} fork points, {branch_count} leaf tips)"
+        status = "Linear (No branches)" if branch_count <= 1 else f"Branched ({fork_count} fork points, {branch_count} leaf tips)"
         print(f"  DAG Topology:    {status}")
         if branch_filter:
             print(f"  Scoped Branch:   #{branch_filter} (of {branch_count})")
@@ -1266,9 +1437,9 @@ def view_changes(parser: TranscriptParser, branch_filter: Optional[int] = None):
         print("  No file modifications recorded in this session.")
     else:
         for path, ops in sorted(by_file.items(), key=lambda x: len(x[1]), reverse=True):
-            print(f"\n  📄 {path}  ({len(ops)} operations)")
+            print(f"\n  * {path}  ({len(ops)} operations)")
             for op in ops:
-                status_icon = "❌" if op.is_error else "✓"
+                status_icon = "[X]" if op.is_error else "[ok]"
                 print(f"     L{op.line_num:<4} {status_icon} {op.name:<6} {op.summary}")
 
     print()
@@ -1277,7 +1448,7 @@ def view_changes(parser: TranscriptParser, branch_filter: Optional[int] = None):
         print("  No git operations recorded in this session.")
     else:
         for t in git_tools:
-            status_icon = "❌" if t.is_error else "✓"
+            status_icon = "[X]" if t.is_error else "[ok]"
             tool = t.details.get("git_tool", "git")
             sub = t.details.get("git_subcommand", "")
             args = t.details.get("git_args", "")
@@ -1344,7 +1515,7 @@ def view_timeline(
     for m in messages:
         ts_value = format_timestamp(m.timestamp)
         ts = f" [{ts_value}]" if ts_value else ""
-        role_label = "🧑 USER" if m.role == "user" else "🤖 ASSISTANT" if m.role == "assistant" else "⚙️ SYSTEM"
+        role_label = "USER" if m.role == "user" else "ASSISTANT" if m.role == "assistant" else "SYSTEM"
 
         print(f"\n--- L{m.index} {role_label}{ts} ---")
 
@@ -1357,7 +1528,7 @@ def view_timeline(
                 print(f"  {preview}" + ("..." if len(m.text) > 100 or len(lines) > 1 else ""))
 
         for t in m.tools:
-            icon = "❌" if t.is_error else "🔧"
+            icon = "[X]" if t.is_error else "-"
             print(f"    {icon} [{t.name}] {t.summary}")
             if full_text and t.output:
                 out_snippet = "\n".join("      | " + l for l in t.output.splitlines()[:4])
@@ -1376,7 +1547,7 @@ def view_errors(parser: TranscriptParser, branch_filter: Optional[int] = None):
 
     print_banner(f"FAILED TOOL EXECUTIONS & ERRORS ({len(errors)} found)")
     if not errors:
-        print("  ✓ No failed tool operations detected in this session!")
+        print("  [ok] No failed tool operations detected in this session!")
         return
 
     for idx, e in enumerate(errors, 1):
@@ -1449,7 +1620,7 @@ def diff_branches(parser: TranscriptParser, rank_a: int, rank_b: int):
         print("Branch comparison is only supported for Claude Code DAG transcripts.")
         return
 
-    if not parser.branch_tips:
+    if len(parser.branch_tips) < 2:
         print("No branches found in this transcript — conversation is linear.")
         return
 
@@ -1479,10 +1650,10 @@ def diff_branches(parser: TranscriptParser, rank_a: int, rank_b: int):
     print_banner(f"BRANCH COMPARISON: #{rank_a} (Depth {len(chain_a)}) vs #{rank_b} (Depth {len(chain_b)})")
 
     if last_common:
-        print(f"\n🌱 Fork Point:")
+        print(f"\nFork Point:")
         print(f"   Line {last_common.index}: [{last_common.role}] {last_common.text[:100]}")
 
-    print(f"\n🌿 Branch #{rank_a} Divergence ({len(unique_a)} unique turns):")
+    print(f"\nBranch #{rank_a} Divergence ({len(unique_a)} unique turns):")
     tools_a = [t for m in unique_a for t in m.tools]
     files_a = set(t.details.get("file_path", "") for t in tools_a if t.category == "file_write")
     git_a = [t for t in tools_a if t.category == "git"]
@@ -1492,11 +1663,11 @@ def diff_branches(parser: TranscriptParser, rank_a: int, rank_b: int):
     for m in unique_a[:5]:
         print(f"   - L{m.index} [{m.role}] {m.text[:80]}")
         for t in m.tools:
-            print(f"       🔧 {t.summary}")
+            print(f"       - {t.summary}")
     if len(unique_a) > 5:
         print(f"   ... ({len(unique_a) - 5} more unique messages)")
 
-    print(f"\n🍂 Branch #{rank_b} Divergence ({len(unique_b)} unique turns):")
+    print(f"\nBranch #{rank_b} Divergence ({len(unique_b)} unique turns):")
     tools_b = [t for m in unique_b for t in m.tools]
     files_b = set(t.details.get("file_path", "") for t in tools_b if t.category == "file_write")
     git_b = [t for t in tools_b if t.category == "git"]
@@ -1506,7 +1677,7 @@ def diff_branches(parser: TranscriptParser, rank_a: int, rank_b: int):
     for m in unique_b[:5]:
         print(f"   - L{m.index} [{m.role}] {m.text[:80]}")
         for t in m.tools:
-            print(f"       🔧 {t.summary}")
+            print(f"       - {t.summary}")
     if len(unique_b) > 5:
         print(f"   ... ({len(unique_b) - 5} more unique messages)")
 
@@ -1555,7 +1726,7 @@ def export_markdown(parser: TranscriptParser, out_file: str, branch_filter: Opti
         lines.append(f"| :--- | :--- | :--- | :--- | :--- |")
         for t in file_writes:
             path = t.details.get("file_path", "")
-            stat = "❌ Failed" if t.is_error else "✓ OK"
+            stat = "[X] Failed" if t.is_error else "[ok] OK"
             lines.append(f"| L{t.line_num} | `{t.name}` | `{path}` | {t.summary} | {stat} |")
         lines.append(f"")
 
@@ -1567,14 +1738,14 @@ def export_markdown(parser: TranscriptParser, out_file: str, branch_filter: Opti
         for t in git_tools:
             cmd = t.details.get("command", "")
             desc = t.details.get("description", "") or "-"
-            stat = "❌ Failed" if t.is_error else "✓ OK"
+            stat = "[X] Failed" if t.is_error else "[ok] OK"
             lines.append(f"| L{t.line_num} | `{cmd[:60]}` | {desc[:40]} | {stat} |")
         lines.append(f"")
 
     lines.append(f"## 4. Conversation Transcript")
     lines.append(f"")
     for m in messages:
-        role_hdr = "🧑 User" if m.role == "user" else "🤖 Assistant" if m.role == "assistant" else "⚙️ System"
+        role_hdr = "User" if m.role == "user" else "Assistant" if m.role == "assistant" else "System"
         ts_value = format_timestamp(m.timestamp)  # ISO strings pass through unchanged
         ts_str = f" ({ts_value})" if ts_value else ""
         lines.append(f"### [L{m.index}] {role_hdr}{ts_str}")
@@ -1583,7 +1754,7 @@ def export_markdown(parser: TranscriptParser, out_file: str, branch_filter: Opti
             lines.append(m.text)
             lines.append(f"")
         for t in m.tools:
-            icon = "❌" if t.is_error else "🔧"
+            icon = "[X]" if t.is_error else "-"
             lines.append(f"> {icon} **`{t.name}`**: {t.summary}")
             if t.output:
                 preview = t.output.strip()[:200]
@@ -1622,6 +1793,18 @@ def export_json(parser: TranscriptParser, branch_filter: Optional[int] = None):
     print(json.dumps(data, indent=2, ensure_ascii=not stdout_is_unicode()))
 
 
+def load_html_export():
+    """Load html_export.py from this script's directory by path: `python -I`
+    keeps the script directory off sys.path, so a plain import would fail."""
+    import importlib.util
+
+    path = Path(__file__).resolve().parent / "html_export.py"
+    spec = importlib.util.spec_from_file_location("inspect_session_html_export", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 # ----------------------------------------------------------------------
 # Main CLI Entry Point
 # ----------------------------------------------------------------------
@@ -1641,6 +1824,8 @@ def main():
     parser.add_argument("--diff-branches", nargs=2, type=int, metavar=("A", "B"), help="Compare divergence between branch A and B")
     parser.add_argument("--branch", type=int, metavar="N", help="Scope analysis to Nth deepest branch (1=deepest)")
     parser.add_argument("--export-md", metavar="FILE", help="Export audit report and transcript to Markdown file")
+    parser.add_argument("--export-html", metavar="FILE", help="Render the conversation as one static HTML page in the style of the Claude Code desktop app, for screenshots")
+    parser.add_argument("--expand", action="store_true", help="With --export-html: open every tool group instead of showing it folded")
     parser.add_argument("--json", action="store_true", help="Output machine-readable JSON")
     parser.add_argument("--full", action="store_true", help="Display full text content without truncation")
     parser.add_argument("--tools-only", action="store_true", help="Timeline view shows only tool invocations")
@@ -1655,11 +1840,25 @@ def main():
         print(f"Error reading transcript: {e}", file=sys.stderr)
         sys.exit(1)
 
+    # An out-of-range --branch would otherwise fall back to the whole file
+    # while the report says it is scoped.
+    if args.branch is not None and t_parser.format == "claude":
+        n_tips = len(t_parser.branch_tips)
+        if not 1 <= args.branch <= n_tips:
+            print(f"Error: branch {args.branch} does not exist ({n_tips} branch tip(s))", file=sys.stderr)
+            sys.exit(1)
+
     # Route execution
     if args.json:
         export_json(t_parser, args.branch)
     elif args.export_md:
         export_markdown(t_parser, args.export_md, args.branch)
+    elif args.export_html:
+        try:
+            load_html_export().export_html(t_parser, args.export_html, args.branch, expand=args.expand)
+        except ValueError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
     elif args.diff_branches:
         diff_branches(t_parser, args.diff_branches[0], args.diff_branches[1])
     elif args.query:

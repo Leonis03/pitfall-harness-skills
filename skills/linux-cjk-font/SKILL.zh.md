@@ -25,19 +25,29 @@ argument-hint: "[smoke-test | table | custom-plot]"
 
 > **路径**：下面的命令统一写 `~/.agents/skills/linux-cjk-font/`。装在别处也能用，换成实际位置即可：`~/.claude/skills/linux-cjk-font/`、`~/.gemini/config/skills/linux-cjk-font/`，或相对本 SKILL.md 的路径，三处有一处存在就行。
 
+> **Python**：`uv run` 会装上每个脚本里 `# /// script` 块列出的包（这里是 `matplotlib`, `numpy`, `pillow`）。没有 uv 时用虚拟环境，不要装进系统 Python：`python3 -m venv ~/.venvs/linux-cjk-font && ~/.venvs/linux-cjk-font/bin/pip install matplotlib numpy pillow`，然后把下面每条命令里的 `uv run` 换成 `~/.venvs/linux-cjk-font/bin/python`。
+
 ```bash
-uv run --with matplotlib --with pillow --with numpy python $HOME/.agents/skills/linux-cjk-font/scripts/smoke_test.py
+uv run $HOME/.agents/skills/linux-cjk-font/scripts/smoke_test.py
+# 测指定的字体文件，而不是找到的第一个
+uv run $HOME/.agents/skills/linux-cjk-font/scripts/smoke_test.py --font <font-file>
 ```
+
+每个 `[OK]` 都是量出来的；有一项不通过，退出码就是 1：
+
+- **Matplotlib**：缺字形就是 FAIL，不管它是以 `UserWarning` 报出来（普通文本），还是以日志里的 "substituting with a dummy symbol" 报出来（mathtext）。matplotlib 日志里的其他消息，比如 `findfont: Failed to find font weight normal ... now using 500`，列为 WARN：字还是能看清的。
+- **Pillow 表格**：制表符表格的每一行渲染出来应该一样宽，否则 WARN。这时会打印该字体里 `A`、`中`、`─` 的宽度；做表格的字体需要 `中` = 2 x `A`、`─` = `A`。实测：文泉驿正黑和微软雅黑会报 WARN（它们的中文本身渲染正常），GNU Unifont 能对齐；更纱黑体 Term SC / Mono SC 就是为此设计的字体（见第 3 节）。只报 WARN 不报 FAIL：表格对不齐是字体选择问题，报 FAIL 会让每台没装更纱的机器整体都不通过。
+- **OpenCV 桥接**：叠加之后一个像素都没变，就是 FAIL。
 
 ### 1.2 将文本表格/代码直接转为高清图片
 将任意格式化文本、ASCII 制表符或终端输出渲染为 PNG 图片：
 ```bash
 # 从文件渲染
-uv run --with pillow python $HOME/.agents/skills/linux-cjk-font/scripts/table_to_image.py input.txt output.png --title "实验对比结果"
+uv run $HOME/.agents/skills/linux-cjk-font/scripts/table_to_image.py input.txt output.png --title "实验对比结果"
 
 # 从管道标准输入渲染
 echo -e "┌──────┬──────────┐\n│ 算法 │ 准确率   │\n├──────┼──────────┤\n│ YOLO │ 98.5%    │\n└──────┴──────────┘" | \
-uv run --with pillow python $HOME/.agents/skills/linux-cjk-font/scripts/table_to_image.py - output.png
+uv run $HOME/.agents/skills/linux-cjk-font/scripts/table_to_image.py - output.png
 ```
 
 ---

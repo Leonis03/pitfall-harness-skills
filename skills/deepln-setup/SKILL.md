@@ -1,6 +1,6 @@
 ---
 name: deepln-setup
-description: Connect to and provision a rented DeepLN cloud GPU node over SSH -- any card, not just the Tesla P4. Use when setting up or repairing a PyTorch CUDA environment on a rented box, when a new rental needs the `deepln` SSH alias repointed, when torch/torchvision/numpy are missing or mismatched for the card (silent CPU fallback), or when installing via SJTU/Tsinghua mirrors. Also covers the GPU-less instances (the 1-core data box and the 24-core compute box), a uv Python 3.12 env for CPU-only jobs, and moving data between rentals -- restoring a saved /data share link (tar.zst) and fast in-cluster rsync by pod IP with agent forwarding. Handles the rental lifecycle, conda detection, non-interactive activation, cgroup capacity limits, and fast mirror selection. Carries verified version pins for the Tesla P4 (sm_61, Pascal).
+description: Connect to and provision a rented DeepLN cloud GPU node over SSH -- any card, not just the Tesla P4. Use when setting up or repairing a PyTorch CUDA environment on a rented box, when a new rental needs the `deepln` SSH alias repointed, when torch/torchvision/numpy are missing or mismatched for the card (silent CPU fallback), or when installing via SJTU/Tsinghua mirrors. Also covers the GPU-less instances (the 1-core data box and the 24-core compute box), a uv-managed Python env for CPU-only jobs, and moving data between rentals -- restoring a saved /data share link (tar.zst) and fast in-cluster rsync by pod IP with agent forwarding. Handles the rental lifecycle, conda detection, non-interactive activation, cgroup capacity limits, and fast mirror selection. Carries verified version pins for the Tesla P4 (sm_61, Pascal).
 allowed-tools: Bash Read
 argument-hint: "[ssh -p PORT user@host | ssh deepln]"
 arguments: [ssh]
@@ -362,13 +362,14 @@ time here.
   `ssh host bash run.sh`) instead of nesting quotes.
 - **No `bc` on the data image**: use shell arithmetic, `$(( ... ))`.
 
-## 6. CPU-only jobs: uv and Python 3.12 on a compute instance
+## 6. CPU-only jobs: uv and a managed Python on a compute instance
 
 Jobs that need no torch (replays, evaluation, onnxruntime inference) run better on a compute
 instance (section 5.1) with a Python of their own than inside the GPU box's pinned env.
 Measured 2026-10-04 on a pure-Python replay: Python 3.12 was 1.4x faster than the image's 3.10,
 numpy 2.5.3 against 1.26.4 made no difference, and the outputs were byte-identical
-(`tools/python/README.md` section 3).
+(`tools/python/README.md` section 3). The repo default is now 3.13 (`conventions.md`); that
+speed-up has not been re-measured on 3.13, so pin 3.12 for a job that must match the old numbers.
 
 Keep everything uv owns under `/data`, the only path that survives a rental:
 
@@ -376,18 +377,22 @@ Keep everything uv owns under `/data`, the only path that survives a rental:
 export UV_PYTHON_INSTALL_DIR=/data/uv/python UV_CACHE_DIR=/data/uv/cache PATH=/data/uv/bin:$PATH
 /data/miniconda/envs/<env>/bin/pip install uv -i https://pypi.tuna.tsinghua.edu.cn/simple   # uv into the image's conda env (under /data)
 mkdir -p /data/uv/bin && ln -sf /data/miniconda/envs/<env>/bin/uv /data/uv/bin/uv
-uv python install 3.12                 # python-build-standalone from GitHub: fast from the cluster on 2026-10-04
-uv venv --python 3.12 /data/uv/venvs/<name>
+# write ~/.config/uv/uv.toml first (next bullet), then:
+uv python install --no-bin 3.13        # python-build-standalone from GitHub: fast from the cluster on 2026-10-04
+uv python pin --global 3.13            # ~/.config/uv/.python-version: the version plain `uv run` / `uv venv` use
+uv venv /data/uv/venvs/<name>
 VIRTUAL_ENV=/data/uv/venvs/<name> uv pip install -r requirements-cpu.txt
 ```
 
-- **Point uv at the TUNA mirror in its user config, and rewrite it on every setup.**
-  `~/.config` is not under `/data`, so the file is gone after a re-rental and `uv pip install`
-  quietly goes back to PyPI. A per-command `UV_INDEX_URL=...` covers only that one command.
+- **Point uv at the TUNA mirror in its user config, and rewrite it and the pin on every setup.**
+  `~/.config` is not under `/data`, so both files are gone after a re-rental: `uv pip install`
+  quietly goes back to PyPI, and a plain `uv venv` no longer knows which version is the default.
+  A per-command `UV_INDEX_URL=...` covers only that one command. `only-managed` keeps uv off
+  the image's own interpreters (the system 3.10 and the conda envs).
 
   ```bash
   mkdir -p ~/.config/uv
-  printf '%s\n' '[[index]]' 'url = "https://pypi.tuna.tsinghua.edu.cn/simple"' 'default = true' > ~/.config/uv/uv.toml
+  printf '%s\n' 'python-preference = "only-managed"' '' '[[index]]' 'url = "https://pypi.tuna.tsinghua.edu.cn/simple"' 'default = true' > ~/.config/uv/uv.toml
   uv pip install --dry-run -p /data/uv/venvs/<name> requests -v 2>&1 | grep -o 'https://[a-z.]*/simple' | sort -u
   ```
 

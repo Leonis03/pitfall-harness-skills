@@ -98,7 +98,10 @@ failure signature you will not notice without checking.
 
 ## Mode A -- routine housekeeping
 
-Read [`references/routine.md`](references/routine.md) for the full catalog.
+Read [`references/routine.md`](references/routine.md) for the full catalog. For
+exact per-manager commands (`pnpm` 11+/12 vs `<=10`, `npm`/`npx`, `nvm`, `uv`, `pip`,
+system and language caches), read
+[`references/package-managers.md`](references/package-managers.md).
 
 The short version: caches, logs, retired package-manager revisions, stale build
 artifacts, abandoned virtual environments. Everything in the routine catalog is

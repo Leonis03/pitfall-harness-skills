@@ -24,12 +24,14 @@ This skill provides an **automated layout-reconstruction engine + Visual Formula
 
 > **Paths.** Commands below use `~/.agents/skills/pdf-to-md/`. Any installed copy works: use `~/.claude/skills/pdf-to-md/`, `~/.gemini/config/skills/pdf-to-md/`, or a path relative to this SKILL.md instead -- only one of the three needs to exist.
 
+> **Python.** `uv run` installs what each script's `# /// script` block lists (here: `pymupdf`). Without uv, use a virtual environment, never the system Python: `python3 -m venv ~/.venvs/pdf-to-md && ~/.venvs/pdf-to-md/bin/pip install pymupdf`, then run each command below with `~/.venvs/pdf-to-md/bin/python -u` in place of `PYTHONUNBUFFERED=1 uv run`.
+
 ```bash
 # Basic conversion (auto-extracts to "figures_<basename>/")
-PYTHONUNBUFFERED=1 uv run --python 3.12 --with pymupdf python $HOME/.agents/skills/pdf-to-md/scripts/convert_pdf_to_md.py input.pdf output.md
+PYTHONUNBUFFERED=1 uv run $HOME/.agents/skills/pdf-to-md/scripts/convert_pdf_to_md.py input.pdf output.md
 
 # Conversion with external LaTeX formula mapping and inline symbol dictionary
-PYTHONUNBUFFERED=1 uv run --python 3.12 --with pymupdf python $HOME/.agents/skills/pdf-to-md/scripts/convert_pdf_to_md.py input.pdf output.md \
+PYTHONUNBUFFERED=1 uv run $HOME/.agents/skills/pdf-to-md/scripts/convert_pdf_to_md.py input.pdf output.md \
     --figures-dir figures \
     --formula-map formula_map.json \
     --inline-map inline_map.json
@@ -38,7 +40,7 @@ PYTHONUNBUFFERED=1 uv run --python 3.12 --with pymupdf python $HOME/.agents/skil
 ### 1.2 High-Res Formula Image & Vector Figure Extraction
 Extract 300 DPI full-page formula images, auto-crop individual numbered equation bounding boxes (`crops/eq_5.1-1.png`), crop vector figures (`vector_figures/`), and auto-generate `formula_map.template.json`:
 ```bash
-PYTHONUNBUFFERED=1 uv run --python 3.12 --with pymupdf python $HOME/.agents/skills/pdf-to-md/scripts/extract_pdf_formula_crops.py input.pdf --out-dir pdf_formula_pages
+PYTHONUNBUFFERED=1 uv run $HOME/.agents/skills/pdf-to-md/scripts/extract_pdf_formula_crops.py input.pdf --out-dir pdf_formula_pages
 ```
 
 ---

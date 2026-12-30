@@ -25,19 +25,29 @@ Run an instant diagnostic to verify font loading, minus signs, LaTeX math, and P
 
 > **Paths.** Commands below use `~/.agents/skills/linux-cjk-font/`. Any installed copy works: use `~/.claude/skills/linux-cjk-font/`, `~/.gemini/config/skills/linux-cjk-font/`, or a path relative to this SKILL.md instead -- only one of the three needs to exist.
 
+> **Python.** `uv run` installs what each script's `# /// script` block lists (here: `matplotlib`, `numpy`, `pillow`). Without uv, use a virtual environment, never the system Python: `python3 -m venv ~/.venvs/linux-cjk-font && ~/.venvs/linux-cjk-font/bin/pip install matplotlib numpy pillow`, then run each command below with `~/.venvs/linux-cjk-font/bin/python` in place of `uv run`.
+
 ```bash
-uv run --with matplotlib --with pillow --with numpy python $HOME/.agents/skills/linux-cjk-font/scripts/smoke_test.py
+uv run $HOME/.agents/skills/linux-cjk-font/scripts/smoke_test.py
+# test a specific font file instead of the first one found
+uv run $HOME/.agents/skills/linux-cjk-font/scripts/smoke_test.py --font <font-file>
 ```
+
+Every `[OK]` is measured, and the exit code is 1 when a check fails:
+
+- **Matplotlib**: FAIL on a missing glyph, whether it arrives as a `UserWarning` (text) or as a logged "substituting with a dummy symbol" (mathtext). Other messages matplotlib logs, such as `findfont: Failed to find font weight normal ... now using 500`, are listed as WARN: the text stays readable.
+- **Pillow table**: WARN unless every line of the box-drawing table renders at the same pixel width. It then prints the font's widths for `A`, `中` and `─`; a table font needs `中` = 2 x `A` and `─` = `A`. Measured: WenQuanYi Zen Hei and Microsoft YaHei warn (their CJK text renders fine), GNU Unifont lines up; Sarasa Term SC / Mono SC are the fonts built for this (section 3). A WARN, not a FAIL: a misaligned table is a font choice, and failing on it made the whole check fail on every machine without Sarasa.
+- **OpenCV bridge**: FAIL if the overlay changed no pixels.
 
 ### 1.2 Convert Text Table to High-Res Image
 Render any formatted table, ASCII chart, or terminal text into a styled PNG:
 ```bash
 # From file
-uv run --with pillow python $HOME/.agents/skills/linux-cjk-font/scripts/table_to_image.py input.txt output.png --title "实验对比结果"
+uv run $HOME/.agents/skills/linux-cjk-font/scripts/table_to_image.py input.txt output.png --title "实验对比结果"
 
 # From pipe
 echo -e "┌──────┬──────────┐\n│ 算法 │ 准确率   │\n├──────┼──────────┤\n│ YOLO │ 98.5%    │\n└──────┴──────────┘" | \
-uv run --with pillow python $HOME/.agents/skills/linux-cjk-font/scripts/table_to_image.py - output.png
+uv run $HOME/.agents/skills/linux-cjk-font/scripts/table_to_image.py - output.png
 ```
 
 ---

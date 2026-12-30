@@ -84,17 +84,21 @@ instead of trusting the file listing.
 
 ## 2. Home-directory caches
 
+For exact cleanup commands, `pnpm` 11+/12 vs `<=10` layouts, hardlink deduplication, and
+`uv cache prune` vs `uv cache clean [PACKAGE]...`, read
+[`package-managers.md`](package-managers.md).
+
 | Path | What | Note |
 | :--- | :--- | :--- |
-| `~/.cache/uv` | uv's wheel and source cache | The largest single item on a Python-heavy machine -- 7 GB on the measured one |
-| `~/.cache/pnpm` | pnpm's metadata cache | |
-| `~/.local/share/pnpm/store` | pnpm's content-addressable store | **6.5 GB** on the measured machine. Regenerable; `pnpm install` re-fetches |
-| `~/.cache/pip` | pip's wheel cache | |
+| `~/.cache/uv` | uv's wheel, env, and source cache | Use `uv cache prune` first; `uv cache clean` takes a denylist, not `--keep` |
+| `~/.cache/pnpm` | pnpm's metadata cache | Rebuilt automatically |
+| `~/.local/share/pnpm/store` | pnpm's content-addressable store | Hardlinked; use `pnpm store prune -y` (see `package-managers.md`) |
+| `~/.cache/pip` | pip's wheel cache | `pip cache purge` |
 | `~/.cache/node`, `~/.cache/node-gyp` | Node's own caches | |
-| `~/.npm/_cacache` | npm's cache | |
+| `~/.npm/_cacache` | npm's cache | `npm cache clean --force` |
 | `~/.npm/_npx` | npx's per-package installs | **Check for running processes first** -- an MCP server launched through `npx` runs from here |
 | `~/.cache/huggingface` | model hub cache | Regenerable, but the download is large; ask before clearing |
-| `~/.go/pkg` | Go module cache | Read-only files, so `chmod -R u+w` first |
+| `~/.go/pkg` | Go module cache | Read-only files, so `go clean -modcache` or `chmod -R u+w` first |
 
 ### Language-manager runtimes
 
