@@ -54,7 +54,7 @@ thing here; the data file is only its source.
 If nothing fits, it is a **new directory or a new skill** -- and both are layout
 changes, which carry extra obligations (step 5).
 
-If the work is genuinely unfinished, put it in [`../../drafts/`](../../../drafts/),
+If the work is genuinely unfinished, put it in `drafts/` at the repo root,
 not next to the finished docs. `drafts/` is private-only and must not be linked
 from any other document, because the link would dangle in the public repos.
 
